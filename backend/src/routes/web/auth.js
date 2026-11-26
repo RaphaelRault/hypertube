@@ -14,7 +14,7 @@ import { saveAvatar, saveAvatarFromUrl } from '../../services/avatar.js';
 import { setSession, clearSession, sha256 } from '../../middleware/auth.js';
 import { sendPasswordReset } from '../../services/mailer.js';
 import { PROVIDERS, enabledProviders, authorizeUrl, exchangeCode } from '../../services/oauthProviders.js';
-import { config } from '../../config.js';
+import { config, originOf } from '../../config.js';
 import { limiter } from '../../middleware/rateLimit.js';
 
 const router = Router();
@@ -45,7 +45,7 @@ const registerSchema = z.object({
 	language: v.language.optional(),
 });
 
-router.post('/register', limiter(20), upload.single('avatar'), async (req, res) => {
+router.post('/register', limiter(60), upload.single('avatar'), async (req, res) => {
 	const data = validate(registerSchema, req.body);
 	assertPassword(data.password, data);
 	let avatar = null;
@@ -60,7 +60,7 @@ const loginSchema = z.object({
 	password: z.string({ error: 'required' }).min(1, 'required').max(128),
 });
 
-router.post('/login', limiter(30), async (req, res) => {
+router.post('/login', limiter(10, (req) => `login:${String(req.body?.username || '').toLowerCase().slice(0, 254)}`), async (req, res) => {
 	const { username, password } = validate(loginSchema, req.body);
 	const user = username.includes('@') ? await findByEmail(username) : await findByUsername(username);
 	// Always run bcrypt to avoid leaking which usernames exist through timing.
@@ -77,7 +77,7 @@ router.post('/logout', (req, res) => {
 	ok(res);
 });
 
-router.post('/forgot-password', limiter(10), async (req, res) => {
+router.post('/forgot-password', limiter(5, (req) => `forgot:${String(req.body?.email || '').toLowerCase().slice(0, 254)}`), async (req, res) => {
 	const { email } = validate(z.object({ email: v.email }), req.body);
 	const user = await findByEmail(email);
 	if (user) {
@@ -88,7 +88,7 @@ router.post('/forgot-password', limiter(10), async (req, res) => {
 			[sha256(token), user.id],
 		);
 		try {
-			await sendPasswordReset(user, token);
+			await sendPasswordReset(user, token, originOf(req));
 		} catch (err) {
 			console.error('[mail] cannot send reset email:', err.message);
 			throw new AppError(503, 'mail_unavailable', 'Cannot send email right now');
@@ -129,7 +129,7 @@ router.get('/oauth/:provider', (req, res) => {
 	res.cookie(STATE_COOKIE, `${provider}.${state}`, {
 		httpOnly: true, sameSite: 'lax', secure: config.secureCookies, maxAge: 10 * 60 * 1000, path: '/web/auth/oauth',
 	});
-	res.redirect(authorizeUrl(provider, state));
+	res.redirect(authorizeUrl(provider, state, req));
 });
 
 function sameState(cookie, provider, state) {
@@ -155,7 +155,7 @@ router.get('/oauth/:provider/callback', async (req, res) => {
 
 	let profile;
 	try {
-		profile = await exchangeCode(provider, req.query.code);
+		profile = await exchangeCode(provider, req.query.code, req);
 	} catch (err) {
 		console.error(`[oauth:${provider}]`, err.message);
 		return fail('oauth_failed');

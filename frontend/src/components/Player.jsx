@@ -1,10 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import {
-	IconPlay, IconPause, IconVolume, IconMute, IconFullscreen, IconExitFullscreen, IconSettings, IconSubtitles,
+	IconPlay, IconPause, IconVolume, IconMute, IconFullscreen, IconExitFullscreen, IconSettings, IconSubtitles, IconGlobe,
 } from './Icons.jsx';
 import Spinner from './Spinner.jsx';
 import { api } from '../api.js';
+
+// ISO 639-2 (used in video files) -> ISO 639-1
+const ISO1 = {
+	fre: 'fr', fra: 'fr', eng: 'en', spa: 'es', ger: 'de', deu: 'de', ita: 'it', por: 'pt', jpn: 'ja', chi: 'zh', zho: 'zh',
+	rus: 'ru', ara: 'ar', dut: 'nl', nld: 'nl', pol: 'pl', swe: 'sv', kor: 'ko', hin: 'hi', tur: 'tr', dan: 'da', nor: 'no',
+	fin: 'fi', gre: 'el', ell: 'el', heb: 'he', cze: 'cs', ces: 'cs', hun: 'hu', ukr: 'uk', rum: 'ro', ron: 'ro', cat: 'ca',
+};
+const iso1 = (l) => (!l ? null : l.length === 2 ? l : ISO1[l] || l);
+
+function trackLabel(tr, uiLang, t) {
+	const code = iso1(tr.lang);
+	let name = null;
+	try {
+		if (code) name = new Intl.DisplayNames([uiLang], { type: 'language' }).of(code);
+	} catch { /* unknown code */ }
+	if (name && name.toLowerCase() === String(code).toLowerCase()) name = null;
+	if (name) name = name[0].toUpperCase() + name.slice(1);
+	const parts = [name || tr.title || t('player.track', { n: tr.index + 1 })];
+	if (name && tr.title && !tr.title.toLowerCase().includes(name.toLowerCase())) parts.push(tr.title);
+	if (tr.channels) parts.push(tr.channels >= 6 ? '5.1' : tr.channels === 2 ? t('player.stereo') : `${tr.channels} ch`);
+	return parts.join(' · ');
+}
 
 // languages that can be asked for (same list as the server)
 const SUB_LANGS = {
@@ -63,8 +85,8 @@ const writePref = (k, v) => {
  * - "direct" mode: the original file is streamed with HTTP ranges (native seeking)
  * - "transcode" mode: the server converts on the fly; seeking restarts the conversion at the new position
  */
-export default function Player({ movieId, info, subtitles = [], startAt = 0, defaultSubtitleLang, onProgress, onRequestLanguage, overlay }) {
-	const { t } = useI18n();
+export default function Player({ movieId, info, subtitles = [], startAt = 0, defaultSubtitleLang, preferredLang, onProgress, onRequestLanguage, onLoadLanguages, overlay }) {
+	const { t, lang: uiLang } = useI18n();
 	const videoRef = useRef(null);
 	const boxRef = useRef(null);
 	const hideTimer = useRef(null);
@@ -78,7 +100,14 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 
 	const [quality, setQuality] = useState(initialQuality);
 	const [forceTranscode, setForceTranscode] = useState(false);
-	const direct = info.mode === 'direct' && quality === 'source' && !forceTranscode;
+	// audio tracks: the browser plays the default one natively, any other one needs the server conversion
+	const tracks = useMemo(() => info.audioTracks || [], [info]);
+	const nativeAudio = useMemo(() => Math.max(0, tracks.findIndex((x) => x.default)), [tracks]);
+	const [audio, setAudio] = useState(() => {
+		const preferred = tracks.findIndex((x) => preferredLang && iso1(x.lang) === preferredLang);
+		return preferred >= 0 ? preferred : nativeAudio;
+	});
+	const direct = info.mode === 'direct' && quality === 'source' && !forceTranscode && audio === nativeAudio;
 	// start (in seconds) of the current converted stream; null while the exact restart point is computed
 	const [offset, setOffset] = useState(direct ? 0 : null);
 	const [gen, setGen] = useState(0);
@@ -99,13 +128,27 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 	const [subDelay, setSubDelay] = useState(0);
 	const [langBusy, setLangBusy] = useState(null);
 	const [langMissing, setLangMissing] = useState([]);
+	const [available, setAvailable] = useState(null); // languages that exist for this movie (null = unknown yet)
+
+	// ask once which subtitle languages exist, so the menu only offers real ones
+	useEffect(() => {
+		let alive = true;
+		if (!onLoadLanguages) {
+			setAvailable([]);
+			return undefined;
+		}
+		onLoadLanguages().then((l) => alive && setAvailable(l || [])).catch(() => alive && setAvailable([]));
+		return () => {
+			alive = false;
+		};
+	}, [onLoadLanguages]);
 	const subChosen = useRef(false);
 
 	const duration = info.duration || 0;
 
 	const src = direct
 		? `/web/stream/${movieId}/direct`
-		: offset === null ? undefined : `/web/stream/${movieId}/transcode?start=${offset.toFixed(3)}&quality=${quality}&n=${gen}`;
+		: offset === null ? undefined : `/web/stream/${movieId}/transcode?start=${offset.toFixed(3)}&quality=${quality}&audio=${audio}&n=${gen}`;
 
 	/**
 	 * (Re)starts the converted stream as close as possible to `target`.
@@ -208,8 +251,18 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 		if (q === quality) return;
 		setWaiting(true);
 		setQuality(q);
-		if (info.mode === 'direct' && q === 'source' && !forceTranscode) pendingSeek.current = at;
+		if (info.mode === 'direct' && q === 'source' && !forceTranscode && audio === nativeAudio) pendingSeek.current = at;
 		else restartAt(at, q);
+	};
+
+	const changeAudio = (i) => {
+		const at = absTime();
+		setMenu(null);
+		if (i === audio) return;
+		setWaiting(true);
+		setAudio(i);
+		if (info.mode === 'direct' && quality === 'source' && !forceTranscode && i === nativeAudio) pendingSeek.current = at;
+		else restartAt(at, quality);
 	};
 
 	const requestLanguage = async (lang) => {
@@ -460,7 +513,8 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 								{subtitles.map((s) => (
 									<button type="button" key={s.id} className={subId === s.id ? 'active' : ''}
 										onClick={() => { subChosen.current = true; setSubId(s.id); setSubDelay(0); setMenu(null); }}>
-										{s.lang === 'und' ? t('player.unknownLang') : s.label}{subtitles.filter((x) => x.lang === s.lang).length > 1 ? ` (${s.source})` : ''}
+										{s.lang === 'und' ? (s.label && s.label !== 'Subtitles' ? s.label : t('player.unknownLang')) : s.label}
+										{subtitles.filter((x) => x.lang === s.lang).length > 1 ? ` (${t(`player.src.${s.source}`)})` : ''}
 									</button>
 								))}
 								{subId && (
@@ -473,10 +527,13 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 										</div>
 									</div>
 								)}
-								{onRequestLanguage && (
+								{onRequestLanguage && available === null && (
+									<div className="player__menu-title">{t('player.moreLanguages')} — {t('player.searching')}</div>
+								)}
+								{onRequestLanguage && available && Object.keys(SUB_LANGS).some((c) => available.includes(c) && !subtitles.some((x) => x.lang === c)) && (
 									<>
 										<div className="player__menu-title">{t('player.moreLanguages')}</div>
-										{Object.entries(SUB_LANGS).filter(([code]) => !subtitles.some((x) => x.lang === code)).map(([code, name]) => {
+										{Object.entries(SUB_LANGS).filter(([code]) => available.includes(code) && !subtitles.some((x) => x.lang === code)).map(([code, name]) => {
 											const missing = langMissing.includes(code);
 											return (
 												<button type="button" key={code} disabled={missing || !!langBusy} className={missing ? 'muted' : ''}
@@ -490,6 +547,25 @@ export default function Player({ movieId, info, subtitles = [], startAt = 0, def
 							</div>
 						)}
 					</div>
+					{tracks.length > 1 && (
+						<div className="player__menu-wrap">
+							<button type="button" className="icon-btn player__pill" onClick={() => setMenu(menu === 'audio' ? null : 'audio')}
+								aria-label={t('player.audio')} title={t('player.audio')}>
+								<IconGlobe />
+								<span className="player__btn-label">{(iso1(tracks[audio]?.lang) || String(audio + 1)).toUpperCase()}</span>
+							</button>
+							{menu === 'audio' && (
+								<div className="player__menu">
+									<div className="player__menu-title">{t('player.audio')}</div>
+									{tracks.map((tr) => (
+										<button type="button" key={tr.index} className={audio === tr.index ? 'active' : ''} onClick={() => changeAudio(tr.index)}>
+											{trackLabel(tr, uiLang, t)}
+										</button>
+									))}
+								</div>
+							)}
+						</div>
+					)}
 					<div className="player__menu-wrap">
 						<button type="button" className="icon-btn player__pill" onClick={() => setMenu(menu === 'settings' ? null : 'settings')}
 							aria-label={t('player.quality')} title={t('player.quality')}>

@@ -25,7 +25,8 @@ const HEAD_BYTES = 40 * 1024 * 1024; // container headers + initial playback buf
 const WEBSEED_CONCURRENCY = 4;
 const METADATA_PIECE = 16384;
 const ANNOUNCE_EVERY = 5 * 60 * 1000;
-const LOW_DISK_BYTES = 400 * 1024 * 1024;
+const LOW_DISK_BYTES = 400 * 1024 * 1024; // below: only what is being watched
+const CRITICAL_DISK_BYTES = 250 * 1024 * 1024; // below: nothing at all (protects the database and the host)
 
 export class Torrent extends EventEmitter {
 	/**
@@ -66,6 +67,7 @@ export class Torrent extends EventEmitter {
 		this.wsFetching = new Set();
 		this.verifying = new Set(); // pieces fully received, being hashed/written
 		this.lowDisk = false; // not enough free space: only download what is being watched
+		this.diskFull = false; // almost no space left: stop downloading completely
 		this.lastDiskCheck = 0;
 
 		this.have = null;
@@ -403,6 +405,7 @@ export class Torrent extends EventEmitter {
 	}
 
 	_pickBlock(peer) {
+		if (this.diskFull) return null;
 		if (this.priorityDirty) this._rebuildPriority();
 		const maxInflight = this._maxInflight();
 		const span = this.lowDisk ? this.essentialCount : this.priority.length;
@@ -520,7 +523,7 @@ export class Torrent extends EventEmitter {
 	// ======================================================================
 
 	_fillWebSeeds() {
-		if (!this.meta || this.state !== 'downloading' || !this.webSeeds.length) return;
+		if (!this.meta || this.state !== 'downloading' || !this.webSeeds.length || this.diskFull) return;
 		if (this.priorityDirty) this._rebuildPriority();
 		for (const ws of this.webSeeds) {
 			if (ws.disabledUntil && ws.disabledUntil > Date.now()) continue;
@@ -595,7 +598,7 @@ export class Torrent extends EventEmitter {
 		if (now - this.lastAnnounce > ANNOUNCE_EVERY || (this.peers.size < 5 && now - this.lastAnnounce > 30000)) {
 			this._discover();
 		}
-		if (now - this.lastDiskCheck > 10000) this._checkDisk(now);
+		if (now - this.lastDiskCheck > 3000) this._checkDisk(now);
 		this._connectMore();
 		this._schedule();
 		if (this.stateDirty) this._saveState().catch(() => {});
@@ -607,10 +610,15 @@ export class Torrent extends EventEmitter {
 			.then((st) => {
 				const free = st.bavail * st.bsize;
 				const low = free < LOW_DISK_BYTES;
+				const full = free < CRITICAL_DISK_BYTES;
 				if (low !== this.lowDisk) {
 					console.warn(`[torrent] ${low ? 'low disk space: background download paused' : 'disk space ok: background download resumed'}`);
 				}
+				if (full !== this.diskFull) {
+					console.warn(`[torrent] ${full ? 'disk almost full: download stopped' : 'download allowed again'}`);
+				}
 				this.lowDisk = low;
+				this.diskFull = full;
 			})
 			.catch(() => {});
 	}

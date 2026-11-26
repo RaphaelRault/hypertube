@@ -8,6 +8,7 @@ import { query, one } from '../db.js';
 import { config } from '../config.js';
 import * as subtitles from '../services/subtitles.js';
 import { AppError } from '../utils/http.js';
+import { extractEmbedded, TEXT_CODECS } from './embeddedSubs.js';
 
 const NATIVE_EXT = ['.mp4', '.m4v', '.webm'];
 const NATIVE_VIDEO = ['h264', 'vp8', 'vp9', 'av1'];
@@ -54,6 +55,7 @@ export function init() {
 		await query("UPDATE movies SET download_status = 'ready', downloaded_at = now() WHERE id = $1", [Number(key)])
 			.catch((err) => console.error('[playback] done update', err.message));
 		await subtitles.importFromTorrent(Number(key), torrent);
+		extractEmbedded(Number(key));
 		console.log(`[playback] movie ${key} fully downloaded`);
 	});
 	engine.on('failed', async (key, message) => {
@@ -168,6 +170,26 @@ function summarize(data, fileName, fileSize) {
 		profile: v?.profile || null,
 		bitRate,
 		startTime: Number(data.format?.start_time) || 0,
+		v: 3,
+		// subtitle tracks inside the file (text ones can be extracted, picture ones cannot)
+		subtitleTracks: (data.streams || []).filter((s) => s.codec_type === 'subtitle').map((s, i) => ({
+			index: i,
+			lang: s.tags?.language && s.tags.language !== 'und' ? String(s.tags.language).toLowerCase().slice(0, 8) : null,
+			title: s.tags?.title ? String(s.tags.title).slice(0, 60) : null,
+			codec: s.codec_name || null,
+			text: TEXT_CODECS.includes(s.codec_name),
+			forced: s.disposition?.forced === 1,
+			default: s.disposition?.default === 1,
+		})),
+		// every audio track (language, title...), to let the viewer choose
+		audioTracks: (data.streams || []).filter((s) => s.codec_type === 'audio').map((s, i) => ({
+			index: i,
+			lang: s.tags?.language && s.tags.language !== 'und' ? String(s.tags.language).toLowerCase().slice(0, 8) : null,
+			title: s.tags?.title ? String(s.tags.title).slice(0, 60) : null,
+			codec: s.codec_name || null,
+			channels: s.channels || null,
+			default: s.disposition?.default === 1,
+		})),
 		native,
 		audioLanguage: a?.tags?.language || null,
 	};
@@ -178,11 +200,12 @@ export function probe(movieId) {
 	if (probes.has(movieId)) return probes.get(movieId);
 	const job = (async () => {
 		const movie = await one('SELECT * FROM movies WHERE id = $1', [movieId]);
-		if (movie.video_info?.duration) return movie.video_info;
+		if (movie.video_info?.duration && movie.video_info.v >= 3) return movie.video_info;
 		const file = completeFile(movie);
 		const data = await runProbe(file || internalUrl(movieId));
 		const info = summarize(data, movie.extra?.originalFileName || movie.file_name, Number(movie.file_size) || 0);
 		await query('UPDATE movies SET video_info = $2 WHERE id = $1', [movieId, info]);
+		if (info.subtitleTracks.some((t) => t.text)) extractEmbedded(movieId);
 		return info;
 	})();
 	probes.set(movieId, job);
@@ -224,6 +247,7 @@ export async function status(movie) {
 				videoCodec: info.videoCodec,
 				audioCodec: info.audioCodec,
 				qualities: qualitiesFor(info),
+				audioTracks: info.audioTracks || [],
 			}
 			: null,
 	};
@@ -231,6 +255,8 @@ export async function status(movie) {
 		if (!info) probe(movie.id).catch(() => {});
 		return { ...base, state: 'ready', progress: 1, canPlay: !!info };
 	}
+	// older analyses did not list the audio tracks: analyse again in the background
+	if (info && !(info.v >= 3) && (file || torrent?.meta)) probe(movie.id).catch(() => {});
 	if (!torrent) return base;
 	const s = torrent.stats();
 	const state = s.state === 'done' ? 'ready' : s.state === 'error' ? 'error' : s.state === 'metadata' ? 'metadata' : 'downloading';

@@ -35,7 +35,10 @@ async function request(method, url, body, { signal } = {}) {
 	try {
 		data = await res.json();
 	} catch {
-		throw new ApiError({ code: 'network_error' });
+		// not our JSON: nginx answered alone (backend down, request too large...)
+		const code = res.status === 413 ? 'payload_too_large'
+			: [502, 503, 504].includes(res.status) ? 'server_unavailable' : 'internal_error';
+		throw new ApiError({ code, status: res.status });
 	}
 	if (!data || data.ok === false) {
 		const e = new ApiError(data?.error);

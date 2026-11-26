@@ -22,7 +22,30 @@ Compléter `.env` (jamais commité, cf. `.gitignore`) :
 | `GITHUB_…`, `GOOGLE_…`, `DISCORD_…`, `GITLAB_…` | autres stratégies OAuth (même forme de callback) |
 | `OPENSUBTITLES_API_KEY` (+ `USERNAME`/`PASSWORD`) | sous-titres OpenSubtitles.com |
 
-Autres commandes : `make down`, `make logs`, `make re`, `make clean` (supprime aussi les volumes).
+Autres commandes : `make down`, `make logs`, `make re`, `make clean` (supprime aussi les volumes),
+`make check` (clés du `.env`), `make urls` (adresses réseau), `make doctor` (diagnostic si le site ne répond pas).
+
+### Stockage des films
+
+Les films téléchargés peuvent peser plusieurs Go. À 42, `make` les range automatiquement sur le grand
+partage réseau **`/sgoinfre/goinfre/Perso/<login>/hypertube-media`** (au lieu du petit `/goinfre`) :
+films, sous-titres, affiches en cache et avatars. La base de données reste dans un volume Docker.
+Sans `/sgoinfre`, un volume Docker est utilisé. Autre dossier : `make MEDIA_DIR=/chemin`.
+
+⚠️ Toujours lancer le projet avec `make` (et non `docker compose` directement), sinon ce dossier n'est pas utilisé.
+
+### Utilisation à plusieurs (réseau de l'école)
+
+Le site est accessible depuis les autres postes du réseau : `make urls` affiche les adresses
+(ex. `http://c1r4p12.42lehavre.fr:8080`). Tout le monde partage alors le même serveur : mêmes films,
+mêmes commentaires, mêmes Hypertube Awards, et les films ajoutés par un membre (magnet / `.torrent`)
+apparaissent pour tous dans « Ajoutés par la communauté ».
+
+- Connexion OAuth depuis une adresse réseau : déclarer aussi
+  `http://<nom-du-poste>:8080/web/auth/oauth/<provider>/callback` chez chaque fournisseur (42, GitHub…).
+  Le serveur n'accepte que les adresses connues de la machine (pas d'empoisonnement des liens de reset).
+- Mailpit (emails de réinitialisation) n'est consultable que depuis la machine qui héberge le site.
+- Les limites anti-abus comptent les tentatives par compte (tous les clients passent par la même IP Docker).
 
 ## Architecture
 
@@ -68,7 +91,9 @@ et reprend après un redémarrage du serveur.
 
 ### Sous-titres
 
-Fichiers `.srt/.vtt` présents dans le torrent, sous-titres PeerTube, puis OpenSubtitles.com.
+Par ordre de priorité : sous-titres **intégrés au fichier vidéo** (pistes texte d'un `.mkv`, extraites avec ffmpeg),
+fichiers `.srt/.vtt` présents dans le torrent, sous-titres PeerTube, puis OpenSubtitles.com
+(seulement pour les langues absentes du fichier).
 L'anglais est toujours récupéré, ainsi que la langue préférée de l'utilisateur si elle diffère
 de la langue du film. Tout est converti en WebVTT et sélectionnable dans le lecteur.
 
@@ -145,9 +170,12 @@ représentations JSON avec liens (`links.self`…), API sans état (jeton Bearer
 - Stratégies OAuth supplémentaires : GitHub, Google, Discord, GitLab (en plus de 42).
 - Choix de la résolution vidéo (conversion ffmpeg).
 - Routes API supplémentaires (ajout/suppression de films) + documentation OpenAPI.
+- Choix de la **langue audio** quand le fichier a plusieurs pistes (langue préférée de l'utilisateur par défaut).
+- Ajout de films par **lien magnet ou fichier `.torrent`**, partagés avec tous les membres.
 - Lien magnet libre, reprise de lecture là où on s'était arrêté, page des membres, 3 langues (en/fr/es).
+- Casting cliquable : lien vers la page **Wikipédia** de chaque acteur qui en a une (via TMDB + Wikidata).
 - Deux directions artistiques : « Obsidian Inferno » (par défaut) et un **mode rétro** film noir
-  (bouton « Rétro » : logo bobine, affiches en noir et blanc, polices Art déco / machine à écrire, grain de pellicule).
+  (bouton « Rétro » : logo bobine, affiches et film en noir et blanc, polices Art déco / machine à écrire, grain de pellicule).
 - **Hypertube Awards** (page « Hypertube Awards ») : comme aux César, chaque membre élit un film par catégorie
   (meilleur film, épouvante, comédie, science-fiction, classique, affiche, plaisir coupable) ; palmarès en direct,
   vote aussi depuis la fiche d'un film, choix visibles sur les profils publics.

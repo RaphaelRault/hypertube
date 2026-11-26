@@ -3,8 +3,11 @@ import * as archive from './sources/archive.js';
 import * as peertube from './sources/peertube.js';
 import { parseTitle } from './sources/titles.js';
 import { enrich, posterUrl, isSuspicious } from './catalog.js';
-import { movieDetails } from './tmdb.js';
-import { parseMagnet } from '../torrent/metainfo.js';
+import { movieDetails, wikipediaPages } from './tmdb.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseMagnet, parseTorrentFile } from '../torrent/metainfo.js';
+import { engine, chooseFiles } from '../torrent/engine.js';
 import { badRequest } from '../utils/http.js';
 
 const DETAILS_TTL = 7 * 24 * 3600 * 1000;
@@ -16,7 +19,9 @@ export async function getMovie(id) {
 
 /** Collects the full information of a movie (TMDB + source), cached for a week. */
 export async function ensureDetails(movie) {
-	if (movie.details_at && Date.now() - new Date(movie.details_at).getTime() < DETAILS_TTL) return movie;
+	// details older than the Wikipedia links of the cast are refreshed once
+	const castLinked = !movie.tmdb_id || (movie.cast_members || []).every((c) => 'wiki' in c);
+	if (movie.details_at && castLinked && Date.now() - new Date(movie.details_at).getTime() < DETAILS_TTL) return movie;
 	movie = await enrich(movie);
 	let src = null;
 	let tm = null;
@@ -28,6 +33,10 @@ export async function ensureDetails(movie) {
 	}
 	try {
 		tm = await movieDetails(movie.tmdb_id);
+		if (tm?.cast?.length) {
+			const pages = await wikipediaPages(tm.cast.map((c) => c.id)).catch(() => ({}));
+			tm.cast = tm.cast.map((c) => ({ ...c, wiki: pages[c.id] || null }));
+		}
 	} catch (err) {
 		console.error('[movies] tmdb details:', err.message);
 	}
@@ -126,4 +135,32 @@ export async function addMagnet(magnetUri, userId, title) {
 		}
 	}
 	return enriched;
+}
+
+/**
+ * Adds a movie from an uploaded .torrent file.
+ * The file is fully decoded and validated (it must describe at least one video), then turned into
+ * a magnet link; its metadata is stored so the download starts at once (no ut_metadata exchange).
+ */
+export async function addTorrentFile(buf, userId, title) {
+	let meta;
+	try {
+		meta = parseTorrentFile(buf);
+	} catch {
+		throw badRequest('validation_error', 'Invalid torrent file', { torrent: 'torrent.invalid' });
+	}
+	if (!chooseFiles(meta)) throw badRequest('validation_error', 'No video in this torrent', { torrent: 'torrent.no_video' });
+	let magnet = `magnet:?xt=urn:btih:${meta.infoHash}&dn=${encodeURIComponent(meta.name.slice(0, 200))}`;
+	for (const tr of meta.announce.slice(0, 20)) magnet += `&tr=${encodeURIComponent(tr)}`;
+	for (const ws of meta.urlList.slice(0, 5)) magnet += `&ws=${encodeURIComponent(ws)}`;
+	const movie = await addMagnet(magnet, userId, title);
+	const dir = engine.dirFor(movie.id);
+	await fs.mkdir(dir, { recursive: true });
+	try {
+		await fs.access(path.join(dir, 'info.bin'));
+	} catch {
+		await fs.writeFile(path.join(dir, 'info.bin'), meta.infoRaw);
+		await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ announce: meta.announce, urlList: meta.urlList }));
+	}
+	return movie;
 }

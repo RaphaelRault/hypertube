@@ -120,9 +120,49 @@ export async function movieDetails(tmdbId) {
 		producers: names(['Producer', 'Executive Producer']),
 		writers: names(['Screenplay', 'Writer', 'Story', 'Novel']),
 		cast: (d.credits?.cast || []).slice(0, 12).map((c) => ({
+			id: c.id,
 			name: c.name,
 			character: c.character || null,
 			photo: image(c.profile_path, 'w185'),
 		})),
 	};
+}
+
+const WIKI_LANGS = ['fr', 'en', 'es'];
+
+/**
+ * Wikipedia pages of people (TMDB person id -> { fr, en, es } URLs), when they exist.
+ * TMDB gives each person's Wikidata id, Wikidata gives the Wikipedia articles.
+ */
+export async function wikipediaPages(personIds) {
+	if (!tmdbEnabled() || !personIds.length) return {};
+	const wikidata = {};
+	await Promise.all(personIds.map(async (id) => {
+		try {
+			const ext = await call(`/person/${Number(id)}/external_ids`);
+			if (/^Q\d+$/.test(ext.wikidata_id || '')) wikidata[ext.wikidata_id] = id;
+		} catch { /* no external ids */ }
+	}));
+	const qids = Object.keys(wikidata);
+	if (!qids.length) return {};
+	const params = new URLSearchParams({
+		action: 'wbgetentities', format: 'json', props: 'sitelinks',
+		sitefilter: WIKI_LANGS.map((l) => `${l}wiki`).join('|'), ids: qids.slice(0, 50).join('|'),
+	});
+	const res = await fetch(`https://www.wikidata.org/w/api.php?${params}`, {
+		headers: { 'User-Agent': config.userAgent, Accept: 'application/json' },
+		signal: AbortSignal.timeout(15000),
+	});
+	if (!res.ok) return {};
+	const data = await res.json();
+	const pages = {};
+	for (const [qid, entity] of Object.entries(data.entities || {})) {
+		const links = {};
+		for (const l of WIKI_LANGS) {
+			const title = entity.sitelinks?.[`${l}wiki`]?.title;
+			if (title) links[l] = `https://${l}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+		}
+		if (Object.keys(links).length) pages[wikidata[qid]] = links;
+	}
+	return pages;
 }

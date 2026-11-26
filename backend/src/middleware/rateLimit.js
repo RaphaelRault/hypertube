@@ -1,10 +1,14 @@
 import { rateLimit } from 'express-rate-limit';
 
-/** Per-IP rate limiter (15 min window). Web API style answer (HTTP 200 + ok:false). */
-export function limiter(max) {
+/**
+ * Rate limiter (15 min window). Web API style answer (HTTP 200 + ok:false).
+ * `key` lets a route count per account instead of per IP.
+ */
+export function limiter(max, key) {
 	return rateLimit({
 		windowMs: 15 * 60 * 1000,
 		limit: max,
+		...(key ? { keyGenerator: key } : {}),
 		standardHeaders: 'draft-7',
 		legacyHeaders: false,
 		handler: (_req, res) => res.json({ ok: false, error: { code: 'too_many_requests', message: 'Too many attempts, try again later' } }),

@@ -123,6 +123,9 @@ export async function serveTranscoded(req, res, movie, userId) {
 	if (duration && start > duration - 1) start = Math.max(0, duration - 1);
 	const allowed = qualitiesFor(info);
 	const quality = allowed.includes(String(req.query.quality)) ? String(req.query.quality) : 'source';
+	const tracks = info.audioTracks?.length || 1;
+	let audio = Number.parseInt(req.query.audio, 10);
+	if (!Number.isInteger(audio) || audio < 0 || audio >= tracks) audio = 0;
 
 	const input = completeFile(movie) || internalUrl(movie.id);
 	if (!completeFile(movie)) await startDownload(movie);
@@ -140,7 +143,7 @@ export async function serveTranscoded(req, res, movie, userId) {
 		// stream copy: `start` is a keyframe (see seekPoint), aim just after it so ffmpeg picks this one
 		...(start > 0 ? ['-ss', (canCopy ? start + 0.02 : start).toFixed(3)] : []),
 		'-i', input,
-		'-map', '0:v:0', '-map', '0:a:0?',
+		'-map', '0:v:0', '-map', `0:a:${audio}?`,
 		...video,
 		'-c:a', 'aac', '-ac', '2', '-b:a', '160k',
 		'-sn', '-dn',

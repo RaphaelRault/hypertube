@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, img } from '../api.js';
+import { api, img, qs } from '../api.js';
 import { useI18n, errorText } from '../i18n/index.jsx';
 import { useLibrary } from '../useLibrary.js';
 import { formatDuration } from '../hooks.js';
@@ -86,6 +86,37 @@ function ContinueRail() {
 	);
 }
 
+/** Films shared by the members of this Hypertube (magnet links / .torrent files). */
+function CommunityRail({ onAdd }) {
+	const { t } = useI18n();
+	const [items, setItems] = useState(null);
+	useEffect(() => {
+		api.get(`/web/library${qs({ source: 'community' })}`).then((d) => setItems(d.items)).catch(() => setItems([]));
+	}, []);
+	if (items === null) return null;
+	return (
+		<section className="block">
+			<div className="block__head">
+				<div>
+					<h2 className="block__title"><span className="bar" /> {t('discover.community')}</h2>
+					<p className="muted small">{t('discover.communitySub')}</p>
+				</div>
+				<div className="row gap">
+					<button type="button" className="btn btn--basalt btn--small" onClick={onAdd}>
+						<IconMagnet width={16} height={16} /> <span className="hide-sm">{t('library.addMagnet')}</span>
+					</button>
+					{items.length > 0 && <Link to="/search?source=community" className="link-more">{t('common.seeAll')} <IconChevron width={14} height={14} /></Link>}
+				</div>
+			</div>
+			{items.length === 0 ? <p className="award__empty muted">{t('discover.communityEmpty')}</p> : (
+				<div className="grid">
+					{items.slice(0, 12).map((m) => <MovieCard key={m.id} movie={m} />)}
+				</div>
+			)}
+		</section>
+	);
+}
+
 export default function Discover() {
 	const { t } = useI18n();
 	const lib = useLibrary(FILTERS);
@@ -98,6 +129,8 @@ export default function Discover() {
 
 			<div className="page__inner">
 				<ContinueRail />
+
+				<CommunityRail onAdd={() => setMagnet(true)} />
 
 				{lib.genres.length > 0 && (
 					<section className="block">

@@ -80,7 +80,8 @@ export function createApp() {
 		}
 		let e = err;
 		if (err instanceof multer.MulterError) {
-			e = new AppError(400, 'validation_error', err.message, { avatar: err.code === 'LIMIT_FILE_SIZE' ? 'avatar.too_large' : 'avatar.invalid' });
+			const field = err.field === 'torrent' ? 'torrent' : 'avatar';
+			e = new AppError(400, 'validation_error', err.message, { [field]: err.code === 'LIMIT_FILE_SIZE' ? `${field}.too_large` : `${field}.invalid` });
 		} else if (err.type === 'entity.parse.failed') {
 			e = new AppError(400, 'invalid_json', 'Malformed JSON');
 		} else if (!(err instanceof AppError)) {

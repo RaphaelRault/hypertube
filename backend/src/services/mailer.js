@@ -35,9 +35,9 @@ const T = {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export async function sendPasswordReset(user, token) {
+export async function sendPasswordReset(user, token, origin = config.publicUrl) {
 	const t = T[user.language] || T.en;
-	const link = `${config.publicUrl}/reset-password?token=${encodeURIComponent(token)}`;
+	const link = `${origin}/reset-password?token=${encodeURIComponent(token)}`;
 	await transport.sendMail({
 		from: config.smtp.from,
 		to: user.email,

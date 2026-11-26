@@ -20,6 +20,9 @@ const dataDir = env.DATA_DIR || path.resolve('data');
 export const config = {
 	port: Number(env.PORT || 3000),
 	publicUrl,
+	// every URL the site can be reached at (PUBLIC_URL + the machine's LAN addresses, given by the Makefile)
+	allowedOrigins: [...new Set([publicUrl, ...String(env.EXTRA_ORIGINS || '').split(',')
+		.map((s) => s.trim().replace(/\/+$/, '')).filter((s) => /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(s))])],
 	secureCookies: publicUrl.startsWith('https://'),
 	databaseUrl: env.DATABASE_URL || 'postgres://hypertube:hypertube@localhost:5432/hypertube',
 	jwtSecret: env.JWT_SECRET || crypto.randomBytes(48).toString('hex'),
@@ -58,3 +61,13 @@ export const config = {
 	languages: ['en', 'fr', 'es'],
 	userAgent: 'Hypertube/1.0 (42 school project)',
 };
+
+/**
+ * Origin the user is browsing (e.g. http://c1r4p12.42lehavre.fr:8080) when it is one of the known
+ * addresses of the site, PUBLIC_URL otherwise. Never trusts an arbitrary Host header
+ * (that would allow password-reset link poisoning).
+ */
+export function originOf(req) {
+	const origin = `${req.protocol}://${req.get('host') || ''}`.replace(/\/+$/, '');
+	return config.allowedOrigins.includes(origin) ? origin : config.publicUrl;
+}

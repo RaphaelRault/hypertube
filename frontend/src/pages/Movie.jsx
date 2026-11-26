@@ -137,7 +137,7 @@ function AwardsCard({ movieId }) {
 export default function Movie() {
 	const { id } = useParams();
 	const { user } = useAuth();
-	const { t } = useI18n();
+	const { t, lang } = useI18n();
 	const navigate = useNavigate();
 	const [data, setData] = useState(null);
 	const [error, setError] = useState(null);
@@ -198,6 +198,11 @@ export default function Movie() {
 		return d;
 	}, [id]);
 
+	const loadLanguages = useCallback(
+		() => api.get(`/web/movies/${id}/subtitles/available`).then((d) => d.languages),
+		[id],
+	);
+
 	const remove = async () => {
 		if (!window.confirm(t('movie.deleteConfirm'))) return;
 		try {
@@ -238,8 +243,10 @@ export default function Movie() {
 						subtitles={subtitles}
 						startAt={resumeAt}
 						defaultSubtitleLang={subLang}
+						preferredLang={user?.language}
 						onProgress={saveProgress}
 						onRequestLanguage={requestLanguage}
+						onLoadLanguages={loadLanguages}
 						overlay={<Telemetry status={status} />}
 					/>
 				) : phase === 'preparing' ? (
@@ -282,6 +289,7 @@ export default function Movie() {
 								{m.imdbId && <> · <a href={`https://www.imdb.com/title/${m.imdbId}/`} target="_blank" rel="noopener noreferrer">IMDb</a></>}
 							</dd>
 						</div>
+						{data.addedBy && <div><dt className="mono-label">{t('movie.addedBy')}</dt><dd><Link to={`/users/${data.addedBy.id}`}>{data.addedBy.username}</Link></dd></div>}
 						{m.licence && <div><dt className="mono-label">{t('movie.licence')}</dt><dd>{m.licence}</dd></div>}
 						{m.uploader && <div><dt className="mono-label">{t('movie.uploader')}</dt><dd>{m.uploader}</dd></div>}
 					</dl>
@@ -290,13 +298,26 @@ export default function Movie() {
 						<section className="block">
 							<div className="block__head"><h2 className="block__title"><span className="bar" /> {t('movie.cast')}</h2></div>
 							<ul className="cast">
-								{m.cast.map((c, i) => (
-									<li key={`${c.name}-${i}`} className="glass">
-										{c.photo ? <img src={img(c.photo)} alt="" loading="lazy" /> : <span className="cast__nophoto">{c.name[0]}</span>}
-										<strong>{c.name}</strong>
-										{c.character && <span className="accent small">{c.character}</span>}
-									</li>
-								))}
+								{m.cast.map((c, i) => {
+									const wiki = c.wiki && (c.wiki[lang] || c.wiki.en || Object.values(c.wiki)[0]);
+									const body = (
+										<>
+											<span className="cast__photo">
+												{c.photo ? <img src={img(c.photo)} alt="" loading="lazy" /> : <span className="cast__nophoto">{c.name[0]}</span>}
+												{wiki && <span className="cast__wiki" aria-hidden="true">W</span>}
+											</span>
+											<strong>{c.name}</strong>
+											{c.character && <span className="accent small">{c.character}</span>}
+										</>
+									);
+									return (
+										<li key={`${c.name}-${i}`} className="glass">
+											{wiki ? (
+												<a href={wiki} target="_blank" rel="noopener noreferrer" className="cast__link" title={t('movie.wikipedia', { name: c.name })}>{body}</a>
+											) : body}
+										</li>
+									);
+								})}
 							</ul>
 						</section>
 					)}

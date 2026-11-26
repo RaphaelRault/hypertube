@@ -6,9 +6,28 @@ import { engine } from '../torrent/engine.js';
 import { config } from '../config.js';
 import { stopAllFor } from '../stream/stream.js';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** rm -r that tolerates network file systems (NFS keeps ".nfs…" files a moment after close). */
+async function removeDir(dir) {
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		try {
+			await fs.rm(dir, { recursive: true, force: true });
+			return true;
+		} catch (err) {
+			if (attempt === 5) {
+				console.error(`[cleanup] cannot remove ${dir}: ${err.code || err.message} (will retry at the next purge)`);
+				return false;
+			}
+			await sleep(1000 * attempt);
+		}
+	}
+	return false;
+}
+
 async function removeFiles(movieId) {
 	await stopAllFor(movieId);
-	await fs.rm(engine.dirFor(movieId), { recursive: true, force: true });
+	return removeDir(engine.dirFor(movieId));
 }
 
 export async function purgeUnwatched() {
@@ -30,7 +49,7 @@ export async function purgeUnwatched() {
 
 export async function deleteMovie(movieId) {
 	await removeFiles(movieId);
-	await fs.rm(path.join(config.subtitlesDir, String(movieId)), { recursive: true, force: true });
+	await removeDir(path.join(config.subtitlesDir, String(movieId)));
 	await query('DELETE FROM movies WHERE id = $1', [movieId]);
 }
 

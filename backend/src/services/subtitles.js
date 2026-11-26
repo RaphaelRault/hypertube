@@ -57,7 +57,7 @@ export function detectLang(fileName) {
 	return 'und';
 }
 
-async function save(movieId, lang, source, vtt) {
+async function save(movieId, lang, source, vtt, customLabel) {
 	const dir = path.join(config.subtitlesDir, String(movieId));
 	await fs.mkdir(dir, { recursive: true });
 	const file = `${lang}-${source}.vtt`;
@@ -65,12 +65,21 @@ async function save(movieId, lang, source, vtt) {
 	await query(
 		`INSERT INTO subtitles (movie_id, lang, label, source, file) VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (movie_id, lang, source) DO NOTHING`,
-		[movieId, lang, label(lang), source, file],
+		[movieId, lang, customLabel || label(lang), source, file],
 	);
 }
 
+// subtitles shipped with the video come first, OpenSubtitles last
+const SOURCE_RANK = "CASE source WHEN 'embedded' THEN 0 WHEN 'torrent' THEN 1 WHEN 'peertube' THEN 2 ELSE 3 END";
+
+/** Text subtitles extracted from the video file itself. */
+export async function saveEmbedded(movieId, lang, title, buf) {
+	const customLabel = lang === 'und' ? (title ? String(title).slice(0, 60) : null) : null;
+	await save(movieId, lang, 'embedded', toVtt(buf), customLabel);
+}
+
 export async function list(movieId) {
-	const { rows } = await query('SELECT id, lang, label, source FROM subtitles WHERE movie_id = $1 ORDER BY lang, source', [movieId]);
+	const { rows } = await query(`SELECT id, lang, label, source FROM subtitles WHERE movie_id = $1 ORDER BY lang, ${SOURCE_RANK}`, [movieId]);
 	return rows.map((r) => ({ id: r.id, lang: r.lang, label: r.label, source: r.source, url: `/web/subtitles/${r.id}.vtt` }));
 }
 
@@ -278,7 +287,7 @@ const running = new Map();
  * Makes sure English subtitles, and subtitles in the user's language when it differs
  * from the movie's language, are downloaded (when they exist).
  */
-export function ensure(movie, userLang) {
+export function ensure(movie, userLang, { embedded = [] } = {}) {
 	const wanted = ['en'];
 	if (userLang && userLang !== 'en' && userLang !== movie.original_language) wanted.push(userLang);
 	const key = `${movie.id}:${wanted.join(',')}`;
@@ -287,7 +296,8 @@ export function ensure(movie, userLang) {
 		await importFromDisk(movie);
 		await importPeerTubeCaptions(movie, wanted);
 		const have = new Set((await list(movie.id)).map((s) => s.lang));
-		const missing = wanted.filter((l) => !have.has(l));
+		// languages already present in the video file are extracted from it, not downloaded
+		const missing = wanted.filter((l) => !have.has(l) && !embedded.includes(l));
 		await importOpenSubtitles(movie, missing);
 	})()
 		.catch((err) => console.error('[subtitles]', err.message))
@@ -310,4 +320,50 @@ export async function fetchLanguage(movie, lang) {
 		console.error('[subtitles]', err.message);
 	}
 	return has();
+}
+
+// ---- languages that can be fetched for a movie (shown in the player menu) ----------
+
+const availableCache = new Map(); // movieId -> { at, langs }
+const AVAILABLE_TTL = 6 * 3600 * 1000;
+
+/** Languages that exist for this movie (PeerTube captions + OpenSubtitles), without downloading anything. */
+export async function availableLanguages(movie, extraLangs = []) {
+	const hit = availableCache.get(movie.id);
+	if (hit && Date.now() - hit.at < AVAILABLE_TTL) return [...new Set([...hit.langs, ...extraLangs])];
+	const langs = new Set();
+	for (const c of movie.extra?.captions || []) {
+		const l = String(c.lang).slice(0, 2).toLowerCase();
+		if (AVAILABLE_LANGS.includes(l)) langs.add(l);
+	}
+	let complete = true;
+	if (config.opensubtitles.apiKey) {
+		const params = new URLSearchParams({ languages: osCodes(AVAILABLE_LANGS).join(','), order_by: 'download_count' });
+		if (movie.extra?.moviehash) params.set('moviehash', movie.extra.moviehash);
+		if (movie.imdb_id) params.set('imdb_id', movie.imdb_id.replace(/^tt/, ''));
+		else if (movie.tmdb_id) params.set('tmdb_id', String(movie.tmdb_id));
+		else if (!movie.extra?.moviehash) {
+			params.set('query', movie.title);
+			if (movie.year) params.set('year', String(movie.year));
+		}
+		try {
+			for (let page = 1; page <= 3; page++) {
+				params.set('page', String(page));
+				const res = await fetch(`${OS}/subtitles?${params}`, { headers: osHeaders(), signal: AbortSignal.timeout(15000) });
+				if (!res.ok) throw new Error(`opensubtitles search HTTP ${res.status}`);
+				const data = await res.json();
+				for (const s of data.data || []) {
+					const l = String(s.attributes?.language || '').slice(0, 2).toLowerCase();
+					if (AVAILABLE_LANGS.includes(l) && s.attributes.files?.[0]?.file_id) langs.add(l);
+				}
+				if (page >= (data.total_pages || 1)) break;
+			}
+		} catch (err) {
+			complete = false;
+			console.error('[subtitles] availability:', err.message);
+		}
+	}
+	const result = [...langs];
+	if (complete) availableCache.set(movie.id, { at: Date.now(), langs: result });
+	return [...new Set([...result, ...extraLangs])];
 }

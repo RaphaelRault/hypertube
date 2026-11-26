@@ -15,6 +15,7 @@ export default function MovieCard({ movie, linkTo }) {
 				{movie.rating !== null && movie.rating !== undefined && (
 					<span className="card__rating"><IconStar width={12} height={12} /> {Number(movie.rating).toFixed(1)}</span>
 				)}
+				{movie.community && <span className="card__community">{t('search.source.community')}</span>}
 				{movie.watched && (
 					<span className="card__badge" title={t('movie.watched')}>
 						<IconEye width={12} height={12} /> {t('movie.watched')}

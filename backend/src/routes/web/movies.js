@@ -5,10 +5,12 @@ import { query, one } from '../../db.js';
 import { ok, validate, parseId, notFound, forbidden, AppError } from '../../utils/http.js';
 import * as v from '../../utils/validators.js';
 import { library, frontPage, listItem } from '../../services/catalog.js';
-import { getMovie, ensureDetails, serializeMovie, addMagnet } from '../../services/movies.js';
+import multer from 'multer';
+import { getMovie, ensureDetails, serializeMovie, addMagnet, addTorrentFile } from '../../services/movies.js';
 import * as subtitles from '../../services/subtitles.js';
 import { publicUser } from '../../services/users.js';
-import { startDownload, status, probe } from '../../stream/playback.js';
+import { startDownload, status, probe, completeFile } from '../../stream/playback.js';
+import { extractEmbedded, embeddedLangs } from '../../stream/embeddedSubs.js';
 import { serveRaw, serveTranscoded, seekPoint } from '../../stream/stream.js';
 import { requireUser } from '../../middleware/auth.js';
 import { deleteMovie } from '../../services/cleanup.js';
@@ -28,7 +30,8 @@ const year = z.coerce.number().int().min(1870).max(2100);
 const libSchema = z.object({
 	q: z.string().trim().max(100).optional().transform((s) => s || undefined),
 	page: z.coerce.number().int().min(1).max(500).default(1),
-	sort: z.enum(['name', 'year', 'rating', 'popularity']).optional(),
+	sort: z.enum(['name', 'year', 'rating', 'popularity', 'added']).optional(),
+	source: z.enum(['archive', 'peertube', 'community']).optional(),
 	order: z.enum(['asc', 'desc']).optional(),
 	genre: z.string().trim().max(40).optional().transform((s) => s || undefined),
 	minRating: z.coerce.number().min(0).max(10).optional(),
@@ -50,6 +53,25 @@ router.post('/movies', limiter(30), async (req, res) => {
 	ok(res, { movie: { id: movie.id } });
 });
 
+// .torrent upload: small files only, content checked by the bencode parser (not by the extension)
+const torrentUpload = multer({
+	storage: multer.memoryStorage(),
+	limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 5, fieldSize: 1024 },
+	fileFilter: (_req, file, cb) => {
+		const okName = /\.torrent$/i.test(file.originalname || '');
+		const okType = ['application/x-bittorrent', 'application/octet-stream', ''].includes(file.mimetype || '');
+		if (!okName || !okType) return cb(new AppError(400, 'validation_error', 'Not a torrent file', { torrent: 'torrent.invalid' }));
+		cb(null, true);
+	},
+});
+
+router.post('/movies/torrent', limiter(30), torrentUpload.single('torrent'), async (req, res) => {
+	if (!req.file) throw new AppError(400, 'validation_error', 'No file', { torrent: 'torrent.missing' });
+	const { title } = validate(z.object({ title: z.string().trim().max(200).optional().transform((s) => s || undefined) }), req.body);
+	const movie = await addTorrentFile(req.file.buffer, req.user.id, title);
+	ok(res, { movie: { id: movie.id } });
+});
+
 async function loadMovie(req) {
 	const id = parseId(req.params.id);
 	const movie = id && (await getMovie(id));
@@ -60,8 +82,10 @@ async function loadMovie(req) {
 router.get('/movies/:id', async (req, res) => {
 	const movie = await ensureDetails(await loadMovie(req));
 	const w = await one('SELECT position, watched_at FROM watched WHERE user_id = $1 AND movie_id = $2', [req.user.id, movie.id]);
+	const adder = movie.added_by ? await one('SELECT id, username FROM users WHERE id = $1', [movie.added_by]) : null;
 	ok(res, {
 		movie: serializeMovie(movie),
+		addedBy: adder ? { id: adder.id, username: adder.username } : null,
 		watched: !!w,
 		position: w?.position || 0,
 		canDelete: movie.source === 'magnet' && movie.added_by === req.user.id,
@@ -86,7 +110,10 @@ router.post('/movies/:id/play', async (req, res) => {
 		[req.user.id, movie.id],
 	);
 	await query('UPDATE movies SET last_watched_at = now() WHERE id = $1', [movie.id]);
-	subtitles.ensure(movie, req.user.language);
+	// subtitles of the video file first (extraction), OpenSubtitles only for the missing languages
+	const embedded = completeFile(movie) ? embeddedLangs(movie.video_info) : [];
+	if (movie.video_info) extractEmbedded(movie.id);
+	subtitles.ensure(movie, req.user.language, { embedded });
 	movie = await getMovie(movie.id);
 	ok(res, { status: await status(movie) });
 });
@@ -120,9 +147,18 @@ router.get('/stream/:id/seekpoint', async (req, res) => {
 	ok(res, { start: await seekPoint(movie, t, quality) });
 });
 
+router.get('/movies/:id/subtitles/available', async (req, res) => {
+	const movie = await ensureDetails(await loadMovie(req));
+	ok(res, { languages: await subtitles.availableLanguages(movie, embeddedLangs(movie.video_info)) });
+});
+
 router.post('/movies/:id/subtitles', limiter(60), async (req, res) => {
 	const movie = await ensureDetails(await loadMovie(req));
 	const { lang } = validate(z.object({ lang: z.enum(subtitles.AVAILABLE_LANGS) }), req.body);
+	// present in the video file and the file is on the server: extract it rather than download it
+	if (completeFile(movie) && embeddedLangs(movie.video_info).includes(lang)) {
+		await Promise.race([extractEmbedded(movie.id), new Promise((r) => setTimeout(r, 60000))]);
+	}
 	const found = await subtitles.fetchLanguage(movie, lang);
 	ok(res, { found, subtitles: await subtitles.list(movie.id) });
 });

@@ -27,6 +27,10 @@ export async function migrate() {
 			await pool.query(sql);
 			return;
 		} catch (err) {
+			if (err.code === '28P01') {
+				console.error('[db] WRONG DATABASE PASSWORD: the database was created with another POSTGRES_PASSWORD '
+					+ '(make was run before the team\'s .env was copied). Fix: make clean && make (resets the local database).');
+			}
 			if (attempt >= 20) throw err;
 			console.log(`[db] waiting for database (${err.message})`);
 			await new Promise((r) => setTimeout(r, 1500));

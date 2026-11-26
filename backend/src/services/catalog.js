@@ -153,16 +153,23 @@ const SORTS = {
 	name: (a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }),
 	year: (a, b) => (a.year || 0) - (b.year || 0),
 	rating: (a, b) => (Number(a.rating) || 0) - (Number(b.rating) || 0),
-	// IMDb-like vote count (TMDB), then the source's own popularity (downloads / views),
-	// normalised per source so that archive.org downloads and PeerTube views are comparable.
-	popularity: (a, b) => (a.vote_count - b.vote_count) || ((a._pop || 0) - (b._pop || 0)),
+	// IMDb-like vote count (TMDB), then the real number of downloads / views on the source
+	popularity: (a, b) => (a.vote_count - b.vote_count) || (Number(a.popularity) - Number(b.popularity)),
+	added: (a, b) => new Date(a.created_at) - new Date(b.created_at),
 };
 
-function normalisePopularity(rows) {
-	const max = {};
-	for (const r of rows) max[r.source] = Math.max(max[r.source] || 1, Number(r.popularity) || 0);
-	for (const r of rows) r._pop = Math.sqrt((Number(r.popularity) || 0) / max[r.source]);
+/** Films shared by the members (magnet links and .torrent files), optionally matching a title. */
+async function communityIds(q) {
+	const esc = (q || '').replace(/[\\%_]/g, (c) => `\\${c}`);
+	const { rows } = await query(
+		`SELECT id FROM movies WHERE source = 'magnet' AND ($1 = '' OR title ILIKE $2 ESCAPE '\\')
+		 ORDER BY created_at DESC LIMIT 1000`,
+		[q || '', `%${esc}%`],
+	);
+	return rows.map((r) => r.id);
 }
+
+const SOURCE_OF = { archive: 'archive', peertube: 'peertube', community: 'magnet' };
 
 export function listItem(m, watched = false) {
 	return {
@@ -173,6 +180,7 @@ export function listItem(m, watched = false) {
 		poster: posterUrl(m),
 		genres: m.genres,
 		source: m.source,
+		community: m.source === 'magnet',
 		watched,
 	};
 }
@@ -181,9 +189,11 @@ export function listItem(m, watched = false) {
  * @param {object} p { q, page, sort, order, genre, minRating, yearFrom, yearTo }
  */
 export async function library(p, userId) {
-	const ids = p.q ? await searchIds(p.q) : await popularIds();
-	const { rows } = await query('SELECT * FROM movies WHERE id = ANY($1::int[])', [ids]);
-	normalisePopularity(rows);
+	let ids;
+	if (p.source === 'community') ids = await communityIds(p.q);
+	else ids = p.q ? await searchIds(p.q) : await popularIds();
+	let { rows } = await query('SELECT * FROM movies WHERE id = ANY($1::int[])', [ids]);
+	if (p.source && p.source !== 'community') rows = rows.filter((m) => m.source === SOURCE_OF[p.source]);
 	const allGenres = [...new Set(rows.flatMap((r) => r.genres))].sort();
 
 	let list = rows.filter((m) => {
@@ -194,7 +204,7 @@ export async function library(p, userId) {
 		return true;
 	});
 	// search results are sorted by name by default, the default view by popularity
-	const sort = p.sort || (p.q ? 'name' : 'popularity');
+	const sort = p.sort || (p.source === 'community' ? 'added' : p.q ? 'name' : 'popularity');
 	const order = p.order || (sort === 'name' ? 'asc' : 'desc');
 	// movies without the sorted information (no year / no rating) always go last
 	const missing = (m) => (sort === 'year' && !m.year) || (sort === 'rating' && m.rating === null);
@@ -228,7 +238,6 @@ export async function library(p, userId) {
 export async function frontPage(limit = 24) {
 	const ids = await popularIds();
 	const { rows } = await query('SELECT * FROM movies WHERE id = ANY($1::int[])', [ids]);
-	normalisePopularity(rows);
 	rows.sort((a, b) => -SORTS.popularity(a, b));
 	return rows.slice(0, limit);
 }

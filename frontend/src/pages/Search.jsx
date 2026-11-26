@@ -7,7 +7,8 @@ import Spinner from '../components/Spinner.jsx';
 import MagnetDialog from '../components/MagnetDialog.jsx';
 import { IconFlame, IconFilter, IconMagnet, IconStar } from '../components/Icons.jsx';
 
-const KEYS = ['q', 'sort', 'order', 'genre', 'minRating', 'yearFrom', 'yearTo'];
+const KEYS = ['q', 'sort', 'order', 'genre', 'minRating', 'yearFrom', 'yearTo', 'source'];
+const SOURCES = ['archive', 'peertube', 'community'];
 const YEAR_MIN = 1900;
 const YEAR_MAX = new Date().getFullYear();
 const SORTS = ['popularity', 'rating', 'year', 'name'];
@@ -54,12 +55,13 @@ export default function Search() {
 		return () => clearTimeout(timer);
 	}, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
-	const sort = f.sort || (f.q ? 'name' : 'popularity');
+	const sort = f.sort || (f.source === 'community' ? 'added' : f.q ? 'name' : 'popularity');
 	const order = f.order || (sort === 'name' ? 'asc' : 'desc');
 	const yearFrom = Number(f.yearFrom) || YEAR_MIN;
 	const yearTo = Number(f.yearTo) || YEAR_MAX;
 	const minRating = Number(f.minRating) || 0;
-	const hasFilters = f.genre || f.minRating || f.yearFrom || f.yearTo || f.sort || f.order;
+	const hasFilters = f.genre || f.minRating || f.yearFrom || f.yearTo || f.sort || f.order || f.source;
+	const sorts = f.source === 'community' ? ['added', ...SORTS] : SORTS;
 	const genres = [...new Set([...lib.genres, f.genre].filter(Boolean))].sort();
 
 	return (
@@ -77,6 +79,18 @@ export default function Search() {
 						{hasFilters && <button type="button" className="link-btn mono-label" onClick={() => setParams(f.q ? { q: f.q } : {})}>{t('library.reset')}</button>}
 					</div>
 					{!f.q && <p className="muted small">{t('search.popularHint')}</p>}
+
+					<div className="filters__group">
+						<span className="mono-label">{t('search.source')}</span>
+						<div className="chips-wrap">
+							<button type="button" className={`chip chip--sm${!f.source ? ' chip--active' : ''}`} onClick={() => update({ source: '', sort: '' })}>{t('search.source.all')}</button>
+							{SOURCES.map((s) => (
+								<button type="button" key={s} className={`chip chip--sm${f.source === s ? ' chip--active' : ''}`} onClick={() => update({ source: f.source === s ? '' : s, sort: '' })}>
+									{t(`search.source.${s}`)}
+								</button>
+							))}
+						</div>
+					</div>
 
 					<div className="filters__group">
 						<span className="mono-label">{t('library.genre')}</span>
@@ -107,7 +121,7 @@ export default function Search() {
 					<div className="filters__group">
 						<span className="mono-label">{t('library.sort')}</span>
 						<div className="sort-grid">
-							{SORTS.map((s) => (
+							{sorts.map((s) => (
 								<button type="button" key={s} className={`sort-btn${sort === s ? ' sort-btn--active' : ''}`} onClick={() => update({ sort: s, order: '' })}>
 									{t(`search.sort.${s}`)}
 								</button>
@@ -124,7 +138,7 @@ export default function Search() {
 					<div className="results__head glass">
 						<div className="row gap wrap">
 							<span className="dot dot--live" />
-							<h1 className="results__title">{f.q ? `“${f.q}”` : t('library.popular')}</h1>
+							<h1 className="results__title">{f.q ? `“${f.q}”` : f.source === 'community' ? t('discover.community') : t('library.popular')}</h1>
 							<span className="mono-label accent">{t('search.count', { n: lib.total ?? '…' })}</span>
 						</div>
 						<div className="row gap">

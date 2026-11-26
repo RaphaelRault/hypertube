@@ -17,6 +17,8 @@ async function main() {
 
 	const app = createApp();
 	const server = app.listen(config.port, () => console.log(`[hypertube] backend listening on :${config.port}`));
+	const oauth = Object.entries(config.oauth).filter(([, c]) => c.id && c.secret).map(([k]) => k);
+	console.log(`[config] TMDB: ${config.tmdbKey ? 'on' : 'OFF (no ratings / posters)'} | OAuth: ${oauth.join(', ') || 'NONE (no login buttons)'} | OpenSubtitles: ${config.opensubtitles.apiKey ? 'on' : 'off'}`);
 	server.requestTimeout = 0; // long video streams
 	server.headersTimeout = 65000;
 

@@ -1,5 +1,5 @@
 // OAuth2 "authorization code" strategies (Omniauth equivalent), implemented by hand.
-import { config } from '../config.js';
+import { config, originOf } from '../config.js';
 
 const json = async (res) => {
 	if (!res.ok) throw new Error(`provider HTTP ${res.status}`);
@@ -121,13 +121,13 @@ export const enabledProviders = () => Object.keys(PROVIDERS)
 	.filter((k) => config.oauth[k]?.id && config.oauth[k]?.secret)
 	.map((k) => ({ id: k, label: PROVIDERS[k].label }));
 
-export const callbackUrl = (provider) => `${config.publicUrl}/web/auth/oauth/${provider}/callback`;
+export const callbackUrl = (provider, req) => `${req ? originOf(req) : config.publicUrl}/web/auth/oauth/${provider}/callback`;
 
-export function authorizeUrl(provider, state) {
+export function authorizeUrl(provider, state, req) {
 	const p = PROVIDERS[provider];
 	const params = new URLSearchParams({
 		client_id: config.oauth[provider].id,
-		redirect_uri: callbackUrl(provider),
+		redirect_uri: callbackUrl(provider, req),
 		response_type: 'code',
 		scope: p.scope,
 		state,
@@ -135,14 +135,14 @@ export function authorizeUrl(provider, state) {
 	return `${p.authorize}?${params}`;
 }
 
-export async function exchangeCode(provider, code) {
+export async function exchangeCode(provider, code, req) {
 	const p = PROVIDERS[provider];
 	const body = new URLSearchParams({
 		grant_type: 'authorization_code',
 		client_id: config.oauth[provider].id,
 		client_secret: config.oauth[provider].secret,
 		code,
-		redirect_uri: callbackUrl(provider),
+		redirect_uri: callbackUrl(provider, req),
 	});
 	const res = await fetch(p.token, {
 		method: 'POST',
