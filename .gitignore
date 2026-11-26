@@ -1,0 +1,9 @@
+.env
+node_modules/
+dist/
+data/
+*.log
+.DS_Store
+stitch_hypertube_magma_streaming/
+design/
+*.pdf
