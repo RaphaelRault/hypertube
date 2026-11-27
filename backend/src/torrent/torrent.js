@@ -709,7 +709,8 @@ export class Torrent extends EventEmitter {
 
 	/** Number of bytes available from the start of `file` without a hole. */
 	contiguousBytes(file = this.videoFile) {
-		if (!this.meta || !file) return 0;
+		// `have` is created a moment after `meta` (storage opening): nothing is available yet in between
+		if (!this.meta || !this.have || !file) return 0;
 		const first = this._pieceOf(file, 0);
 		const last = this._pieceOf(file, file.length - 1);
 		let i = first;
@@ -719,7 +720,7 @@ export class Torrent extends EventEmitter {
 	}
 
 	isFileComplete(file) {
-		if (!this.meta) return false;
+		if (!this.meta || !this.have) return false;
 		for (let i = this._pieceOf(file, 0); i <= this._pieceOf(file, Math.max(0, file.length - 1)); i++) {
 			if (!this.have[i]) return false;
 		}

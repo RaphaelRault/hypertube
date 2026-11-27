@@ -561,6 +561,14 @@ select option { background: var(--slate); }
 .modal { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .modal__box { width: 100%; max-width: 580px; padding: 24px; box-shadow: var(--float); }
 .modal__box h2 { margin: 0; }
+.uploads { list-style: none; margin: 0 0 12px; padding: 0; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); }
+.uploads__item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 0.85rem; }
+.uploads__item:last-child { border-bottom: 0; }
+.uploads__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uploads__state { flex: none; max-width: 55%; text-align: right; font-family: var(--mono); font-size: 0.75rem; color: var(--ash); }
+.uploads__item--sending .uploads__state { color: var(--gold); }
+.uploads__item--done .uploads__state { color: #3ecf8e; }
+.uploads__item--invalid .uploads__state, .uploads__item--error .uploads__state { color: var(--ruby-2); }
 
 /* ---------- fire decorations ---------- */
 .flame-logo { flex: none; transform-origin: 50% 100%; animation: flicker 2.6s ease-in-out infinite; filter: drop-shadow(0 0 6px rgba(255, 110, 0, 0.7)); }

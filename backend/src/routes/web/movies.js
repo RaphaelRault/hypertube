@@ -65,11 +65,12 @@ const torrentUpload = multer({
 	},
 });
 
-router.post('/movies/torrent', limiter(30), torrentUpload.single('torrent'), async (req, res) => {
+// one file per request: the page sends several .torrent files one after the other (up to 20 at once)
+router.post('/movies/torrent', limiter(60, (req) => `torrent:${req.user.id}`), torrentUpload.single('torrent'), async (req, res) => {
 	if (!req.file) throw new AppError(400, 'validation_error', 'No file', { torrent: 'torrent.missing' });
 	const { title } = validate(z.object({ title: z.string().trim().max(200).optional().transform((s) => s || undefined) }), req.body);
 	const movie = await addTorrentFile(req.file.buffer, req.user.id, title);
-	ok(res, { movie: { id: movie.id } });
+	ok(res, { movie: { id: movie.id, title: movie.title } });
 });
 
 async function loadMovie(req) {
