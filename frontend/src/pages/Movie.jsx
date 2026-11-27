@@ -7,6 +7,7 @@ import { formatBytes, formatDuration } from '../hooks.js';
 import Player, { formatTime } from '../components/Player.jsx';
 import Comments from '../components/Comments.jsx';
 import Spinner from '../components/Spinner.jsx';
+import TmdbLinkDialog from '../components/TmdbLinkDialog.jsx';
 import { IconPlay, IconStar, IconBack, IconEye, IconPeers, IconBolt, IconTrophy, IconCheck } from '../components/Icons.jsx';
 
 export { formatBytes };
@@ -144,6 +145,7 @@ export default function Movie() {
 	const [phase, setPhase] = useState('idle'); // idle | preparing | playing
 	const [status, setStatus] = useState(null);
 	const [subtitles, setSubtitles] = useState([]);
+	const [linking, setLinking] = useState(false);
 	const pollRef = useRef(null);
 
 	useEffect(() => {
@@ -276,6 +278,12 @@ export default function Movie() {
 						{m.genres?.map((g) => <span key={g} className="tag">{g}</span>)}
 						{m.downloadStatus === 'ready' && <span className="tag tag--fire">{t('movie.downloaded')}</span>}
 					</div>
+					{data.canLink && !m.tmdbId && (
+						<div className="link-notice glass">
+							<p>{t('movie.link.notFound')}</p>
+							<button type="button" className="btn btn--primary btn--small" onClick={() => setLinking(true)}>{t('movie.link.open')}</button>
+						</div>
+					)}
 					<p className="movie__summary">{m.summary || t('movie.noSummary')}</p>
 
 					<dl className="movie__people">
@@ -331,9 +339,17 @@ export default function Movie() {
 					</div>
 					<StreamCard movie={m} status={status} />
 					<AwardsCard movieId={m.id} />
+					{data.canLink && m.tmdbId && <button type="button" className="btn btn--block" onClick={() => setLinking(true)}>{t('movie.link.wrong')}</button>}
 					{data.canDelete && <button type="button" className="btn btn--danger btn--block" onClick={remove}>{t('movie.delete')}</button>}
 				</aside>
 			</div>
+			{linking && (
+				<TmdbLinkDialog
+					movie={m}
+					onClose={() => setLinking(false)}
+					onLinked={(movie) => { setData((x) => ({ ...x, movie })); setLinking(false); }}
+				/>
+			)}
 		</div>
 	);
 }

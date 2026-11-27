@@ -76,6 +76,29 @@ export async function ensureDetails(movie) {
 	return rows[0];
 }
 
+/** Community films: who may fix the TMDB association (the person who added it, or anyone if nobody owns it). */
+export const canLinkTmdb = (movie, user) => movie.source === 'magnet' && (movie.added_by === null || movie.added_by === user.id);
+
+/**
+ * Manual association with a TMDB movie, when the automatic match failed or picked the wrong film.
+ * Title, poster, rating, summary... come from TMDB; the cast and crew are reloaded by ensureDetails.
+ */
+export async function linkTmdb(movie, tmdbId) {
+	const tm = await movieDetails(tmdbId).catch(() => null);
+	if (!tm) throw badRequest('validation_error', 'Unknown TMDB movie', { tmdbId: 'tmdb.not_found' });
+	const updated = await one(
+		`UPDATE movies SET
+			tmdb_id = $2, title = $3, year = $4, rating = $5, vote_count = $6, poster = $7, backdrop = $8,
+			summary = $9, genres = $10, original_language = $11, imdb_id = $12, runtime = $13,
+			enriched_at = now(), details_at = NULL, cast_members = '[]',
+			directors = '{}', producers = '{}', writers = '{}'
+		 WHERE id = $1 RETURNING *`,
+		[movie.id, Number(tmdbId), tm.title, tm.year, tm.rating, tm.voteCount, tm.poster, tm.backdrop,
+			tm.summary, tm.genres, tm.originalLanguage, tm.imdbId, tm.runtime],
+	);
+	return ensureDetails(updated);
+}
+
 export async function commentsCount(movieId) {
 	const r = await one('SELECT count(*)::int AS n FROM comments WHERE movie_id = $1', [movieId]);
 	return r.n;

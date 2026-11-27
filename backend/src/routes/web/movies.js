@@ -6,7 +6,8 @@ import { ok, validate, parseId, notFound, forbidden, AppError } from '../../util
 import * as v from '../../utils/validators.js';
 import { library, frontPage, listItem } from '../../services/catalog.js';
 import multer from 'multer';
-import { getMovie, ensureDetails, serializeMovie, addMagnet, addTorrentFile } from '../../services/movies.js';
+import { getMovie, ensureDetails, serializeMovie, addMagnet, addTorrentFile, canLinkTmdb, linkTmdb } from '../../services/movies.js';
+import { searchMovies, tmdbEnabled } from '../../services/tmdb.js';
 import * as subtitles from '../../services/subtitles.js';
 import { publicUser } from '../../services/users.js';
 import { startDownload, status, probe, completeFile } from '../../stream/playback.js';
@@ -90,7 +91,28 @@ router.get('/movies/:id', async (req, res) => {
 		watched: !!w,
 		position: w?.position || 0,
 		canDelete: movie.source === 'magnet' && movie.added_by === req.user.id,
+		canLink: tmdbEnabled() && canLinkTmdb(movie, req.user),
 	});
+});
+
+// ---- manual TMDB association (community films the automatic match missed or got wrong) ----
+
+router.get('/movies/:id/tmdb', limiter(120, (req) => `tmdb:${req.user.id}`), async (req, res) => {
+	const movie = await loadMovie(req);
+	if (!canLinkTmdb(movie, req.user)) throw forbidden();
+	const p = validate(z.object({
+		q: z.string().trim().min(1, 'required').max(100),
+		year: year.optional().or(z.literal('').transform(() => undefined)),
+	}), req.query);
+	ok(res, { results: await searchMovies(p.q, p.year) });
+});
+
+router.put('/movies/:id/tmdb', limiter(30, (req) => `tmdb-link:${req.user.id}`), async (req, res) => {
+	const movie = await loadMovie(req);
+	if (!canLinkTmdb(movie, req.user)) throw forbidden();
+	const { tmdbId } = validate(z.object({ tmdbId: z.coerce.number().int().positive().max(1e9) }), req.body);
+	const updated = await linkTmdb(movie, tmdbId);
+	ok(res, { movie: serializeMovie(updated) });
 });
 
 router.delete('/movies/:id', async (req, res) => {

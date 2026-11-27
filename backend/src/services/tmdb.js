@@ -99,6 +99,21 @@ export async function findMovie(title, year) {
 	return null;
 }
 
+/** Candidates for a manual association: the first TMDB results for a title (+ year). */
+export async function searchMovies(q, year) {
+	if (!tmdbEnabled() || !q) return [];
+	const data = await call('/search/movie', { query: q, include_adult: 'false', language: 'en-US', ...(year ? { year } : {}) });
+	return (data.results || []).slice(0, 12).map((r) => ({
+		tmdbId: r.id,
+		title: r.title,
+		originalTitle: r.original_title !== r.title ? r.original_title : null,
+		year: r.release_date ? Number(r.release_date.slice(0, 4)) : null,
+		rating: r.vote_count > 0 ? Math.round(r.vote_average * 10) / 10 : null,
+		poster: image(r.poster_path, 'w185'),
+		summary: r.overview ? r.overview.slice(0, 220) : null,
+	}));
+}
+
 export async function movieDetails(tmdbId) {
 	if (!tmdbEnabled() || !tmdbId) return null;
 	const d = await call(`/movie/${Number(tmdbId)}`, { append_to_response: 'credits,external_ids', language: 'en-US' });

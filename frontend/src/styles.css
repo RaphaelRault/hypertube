@@ -561,6 +561,22 @@ select option { background: var(--slate); }
 .modal { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .modal__box { width: 100%; max-width: 580px; padding: 24px; box-shadow: var(--float); }
 .modal__box h2 { margin: 0; }
+.link-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 12px 16px; margin: 0 0 16px; border: 1px solid var(--line-fire); border-radius: var(--r); }
+.link-notice p { margin: 0; flex: 1 1 260px; color: var(--text-2); font-size: 0.9rem; }
+.tmdb-search { display: flex; gap: 8px; flex-wrap: wrap; }
+.tmdb-search input { flex: 1 1 200px; min-width: 0; }
+.tmdb-search .tmdb-search__year { flex: 0 0 90px; }
+.tmdb-results { overflow-y: auto; min-height: 80px; }
+.tmdb-results ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.tmdb-result { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--r); }
+.tmdb-result img, .tmdb-result__noposter { width: 54px; height: 81px; object-fit: cover; border-radius: var(--r-sm); background: var(--c-mid); }
+.tmdb-result__noposter { display: flex; align-items: center; justify-content: center; font-family: var(--display); font-size: 1.4rem; color: var(--ash); }
+.tmdb-result__body { display: grid; gap: 2px; min-width: 0; }
+.tmdb-result__body p { margin: 2px 0 0; }
+@media (max-width: 520px) {
+	.tmdb-result { grid-template-columns: 54px minmax(0, 1fr); }
+	.tmdb-result .btn { grid-column: 1 / -1; }
+}
 .uploads { list-style: none; margin: 0 0 12px; padding: 0; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); }
 .uploads__item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 0.85rem; }
 .uploads__item:last-child { border-bottom: 0; }
